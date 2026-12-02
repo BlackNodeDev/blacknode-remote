@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="color-scheme" content="dark">
+<title>Connect phone — Blacknode Remote</title>
+<meta name="description" content="Connect your phone to Blacknode Remote. Start the app on this PC, tap Connect phone, then scan the QR.">
+<style>
+  :root{
+    --bg:#000;
+    --ink:#f4f1ea;
+    --muted:#9c978c;
+    --card:#111110;
+    --line:#2a2926;
+    --live:#5bc67a;
+    --serif:Georgia,"Iowan Old Style","Palatino Linotype",Palatino,"Times New Roman",serif;
+    --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 var(--sans);-webkit-font-smoothing:antialiased}
+  body{padding:28px 20px 64px;padding-top:max(28px,env(safe-area-inset-top));padding-bottom:max(64px,env(safe-area-inset-bottom));max-width:560px;margin:0 auto}
+  .brand{font:500 11px/1 var(--mono);letter-spacing:.18em;text-transform:uppercase;color:var(--muted);display:flex;align-items:center;gap:10px;margin-bottom:28px}
+  .brand a{color:inherit;text-decoration:none}
+  h1{font-family:var(--serif);font-weight:400;font-size:clamp(36px,10vw,52px);line-height:1.1;letter-spacing:-.02em;margin:0 0 12px}
+  .lede{color:var(--muted);margin:0 0 28px;font-size:17px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px 18px;margin-bottom:16px}
+  .label{font:500 11px/1 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--muted);margin:0 0 14px}
+  .btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;border-radius:14px;border:1px solid var(--live);background:var(--live);color:#06140b;font:600 16px/1 var(--sans);text-decoration:none;cursor:pointer}
+  .btn-ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+  .fine{margin:12px 0 0;font:500 11px/1.5 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);text-align:center}
+  .note p{margin:0;color:var(--muted);font-size:15px}
+  .note p + p{margin-top:10px}
+  .foot{margin-top:28px;font:500 11px/1.5 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+  .qr-wrap{background:#fff;border-radius:16px;padding:16px;display:flex;justify-content:center}
+  .qr-wrap svg,.qr-wrap img{width:100%;max-width:260px;height:auto;display:block}
+  .code{font:500 22px/1.3 var(--mono);letter-spacing:.14em;text-align:center;margin:14px 0 0}
+  .hidden{display:none}
+  .err{color:#c9a227}
+  .tight{list-style:none;margin:0;padding:0}
+  .tight li{color:var(--muted);font-size:15px;padding:7px 0;border-top:1px solid var(--line)}
+  .tight li:first-child{border-top:0;padding-top:0}
+  .tight b{color:var(--ink);font-weight:600}
+</style>
+</head>
+<body>
+  <div class="brand"><a href="index.html">BlackNodeDev</a></div>
+  <h1>Connect phone</h1>
+  <p class="lede">Do this on the PC that’s running Blacknode Remote. Tap the button, allow the browser if it asks to reach the app, then scan the QR with your phone and tap Start.</p>
+
+  <section class="card" id="panel">
+    <p class="label">Pairing</p>
+    <button type="button" class="btn" id="connectBtn">Connect phone</button>
+    <p class="fine" id="hint">The app must already be running on this PC</p>
+  </section>
+
+  <section class="card hidden" id="qrCard">
+    <p class="label">Scan with your phone</p>
+    <div class="qr-wrap" id="qr"></div>
+    <p class="code" id="code"></p>
+    <p class="fine" id="urlLine"></p>
+    <button type="button" class="btn btn-ghost" id="againBtn" style="margin-top:16px">New QR</button>
+  </section>
+
+  <section class="card note hidden" id="needApp">
+    <p class="label">App not running</p>
+    <p>Start Blacknode Remote on this PC first, then come back and tap Connect phone.</p>
+    <a class="btn" href="blacknode-remote.py" download="blacknode-remote.py" style="margin-top:16px">Download blacknode-remote.py</a>
+  </section>
+
+  <section class="card note hidden" id="denied">
+    <p class="label">Permission needed</p>
+    <p>This site needs permission to reach the app on this PC. In the address bar or site settings, allow Loopback network (or Local network), then try again.</p>
+  </section>
+
+
+  <section class="card">
+    <p class="label">If something doesn’t work</p>
+    <ul class="tight">
+      <li><b>App not found</b> — start Blacknode Remote on this PC first. If Windows Firewall asks, click Allow access, and leave the black window open.</li>
+      <li><b>Browser asks for permission</b> — allow Loopback network (or Local network) so this page can reach the app.</li>
+      <li><b>Phone warns it isn’t secure</b> — that’s because it stays on your Wi-Fi and uses plain http. You can continue.</li>
+    </ul>
+  </section>
+
+  <section class="card note">
+    <p class="label">Good to know</p>
+    <p>Your phone’s browser may warn that the address is not secure. That’s because it stays on your Wi-Fi and uses plain http. You can continue.</p>
+    <p>Open this page on the PC, not on the phone. Only devices that scan the current QR can control the PC. If a new QR is made, older sessions stop working.</p>
+  </section>
+
+  <p class="foot">BlackNodeDev</p>
+
+<script>
+(function(){
+  var endpoints = ["http://127.0.0.1:8080/session", "http://localhost:8080/session"];
+
+  function show(id, on){
+    document.getElementById(id).classList.toggle("hidden", !on);
+  }
+
+  function classifyError(err){
+    var msg = (err && (err.message || String(err))) || "";
+    if (/Permission was denied|loopback|local network|NotAllowedError/i.test(msg)) return "denied";
+    return "needApp";
+  }
+
+  async function requestSession(url){
+    var base = {method: "POST", mode: "cors", cache: "no-store"};
+    try {
+      var req = new Request(url, Object.assign({targetAddressSpace: "loopback"}, base));
+      var res = await fetch(req);
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      return await res.json();
+    } catch (e) {
+      var res2 = await fetch(url, base);
+      if (!res2.ok) throw new Error("HTTP " + res2.status);
+      return await res2.json();
+    }
+  }
+
+  async function connect(){
+    show("needApp", false);
+    show("denied", false);
+    document.getElementById("hint").textContent = "Talking to the app on this PC…";
+    var last = null;
+    for (var i = 0; i < endpoints.length; i++){
+      try {
+        var data = await requestSession(endpoints[i]);
+        if (!data || !data.url) throw new Error("bad response");
+        document.getElementById("qr").innerHTML = data.qr_svg || "";
+        document.getElementById("code").textContent = data.code || "";
+        document.getElementById("urlLine").textContent = data.url || "";
+        show("qrCard", true);
+        document.getElementById("hint").textContent = "Scan the QR, then tap Start on your phone";
+        document.getElementById("connectBtn").textContent = "Refresh QR";
+        return;
+      } catch (e) {
+        last = e;
+      }
+    }
+    show("qrCard", false);
+    var kind = classifyError(last);
+    show("needApp", kind === "needApp");
+    show("denied", kind === "denied");
+    document.getElementById("hint").textContent = kind === "denied"
+      ? "The browser blocked access to the app on this PC"
+      : "Couldn’t reach the app on this PC";
+  }
+
+  document.getElementById("connectBtn").addEventListener("click", function(){
+    connect();
+  });
+  document.getElementById("againBtn").addEventListener("click", function(){
+    connect();
+  });
+})();
+</script>
+</body>
+</html>

@@ -28,6 +28,8 @@
   .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px 18px;margin-bottom:16px}
   .label{font:500 11px/1 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--muted);margin:0 0 14px}
   .btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;border-radius:14px;border:1px solid var(--live);background:var(--live);color:#06140b;font:600 16px/1 var(--sans);text-decoration:none;cursor:pointer}
+  .btn-ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+  .btn + .btn{margin-top:10px}
   .fine{margin:12px 0 0;font:500 11px/1.5 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);text-align:center}
   .steps{list-style:none;margin:0;padding:0}
   .steps li{display:grid;grid-template-columns:36px 1fr;gap:12px;padding:14px 0;border-top:1px solid var(--line)}
@@ -42,6 +44,14 @@
   .reqs dt, .reqs .k{font:500 11px/1.6 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
   .note p{margin:0;color:var(--muted);font-size:15px}
   .note p + p{margin-top:10px}
+
+  .split{display:grid;gap:16px}
+  @media(min-width:520px){.split{grid-template-columns:1fr 1fr}}
+  .split h2{font:400 17px/1.3 var(--serif);margin:0 0 8px}
+  .tight{list-style:none;margin:0;padding:0}
+  .tight li{color:var(--muted);font-size:15px;padding:7px 0;border-top:1px solid var(--line)}
+  .tight li:first-child{border-top:0;padding-top:0}
+  .tight b{color:var(--ink);font-weight:600}
   .foot{margin-top:28px;font:500 11px/1.5 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}.foot + .foot{margin-top:10px}.foot .email{text-transform:none;letter-spacing:.03em}
 </style>
 </head>
@@ -53,7 +63,8 @@
   <section class="card">
     <p class="label">Download</p>
     <a class="btn" id="dl" href="blacknode-remote.py" download="blacknode-remote.py">Download blacknode-remote.py</a>
-    <p class="fine">14.5 KB · Python 3</p>
+    <a class="btn btn-ghost" href="connect.html">Connect phone</a>
+    <p class="fine">29 KB · Python 3</p>
   </section>
 
   <section class="card">
@@ -70,14 +81,14 @@
         <span class="num">02</span>
         <div>
           <h2>Double-click to start</h2>
-          <p>A black window opens and prints an address, like http://192.168.1.5:8080. If Windows Firewall asks, click Allow access.</p>
+          <p>A black window opens on the PC. If Windows Firewall asks, click Allow access. Leave the window open while you use it.</p>
         </div>
       </li>
       <li>
         <span class="num">03</span>
         <div>
-          <h2>Open it on your phone</h2>
-          <p>Stay on the same Wi-Fi, then open that address in the phone browser. Drag to move the mouse, tap to click, and type in the box.</p>
+          <h2>Connect your phone</h2>
+          <p>On the same PC, open this page and tap Connect phone. Allow the browser if it asks. Scan the QR with your phone, then tap Start.</p>
         </div>
       </li>
     </ol>
@@ -92,11 +103,44 @@
     </div>
   </section>
 
+
+  <section class="card">
+    <p class="label">On the phone</p>
+    <div class="split">
+      <div>
+        <h2>Touchpad</h2>
+        <ul class="tight">
+          <li><b>Drag</b> — move the mouse</li>
+          <li><b>Tap</b> — left-click</li>
+          <li><b>Two fingers</b> — scroll</li>
+          <li><b>Buttons</b> — left, right, scroll up and down</li>
+        </ul>
+      </div>
+      <div>
+        <h2>Keyboard</h2>
+        <ul class="tight">
+          <li><b>Type box</b> — type straight onto the PC</li>
+          <li><b>Keys</b> — Enter, Esc, Tab, Backspace, Delete, Home, End, PgUp, PgDn, F5, Win</li>
+          <li><b>Shortcuts</b> — Ctrl+C, Ctrl+V, Ctrl+Z, Alt+Tab</li>
+          <li><b>Arrows</b> — full up, down, left, right pad</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <p class="label">If something doesn’t work</p>
+    <ul class="tight">
+      <li><b>Mouse doesn’t move</b> — check the black window is still open on the PC, and the phone page still says Connected. If it says no connection, scan a new QR.</li>
+      <li><b>Phone can’t open the page</b> — stay on the same Wi-Fi, and click Allow access if Windows Firewall asked.</li>
+      <li><b>Browser warns it isn’t secure</b> — that’s because it stays on your Wi-Fi and uses plain http. You can continue.</li>
+      <li><b>To stop it</b> — press Ctrl+C in the black window, or just close the window.</li>
+    </ul>
+  </section>
   <section class="card note">
     <p class="label">Good to know</p>
-    <p>Only devices on your network can reach it, and nothing leaves that network. There is no login, so don’t run it on a public or untrusted Wi-Fi, and close the black window when you’re done.</p>
-    <p>Stop it with Ctrl+C in the window, or just close the window. If the mouse stops moving, check that the window is still open on the PC.</p>
-  </section>
+    <p>Only devices that scan the current QR can control the PC. The app only answers on your local network, on port 8080. There’s no account and no cloud — traffic stays on your Wi-Fi. Don’t run it on a public or untrusted network.</p>
+      </section>
 
   <p class="foot">BlackNodeDev</p>
   <p class="foot">To send a change, email <span class="email">blacknode@mail.grokbot.com</span> — put the repo name in the subject.</p>

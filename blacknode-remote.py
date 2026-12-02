@@ -2,31 +2,364 @@
 """Blacknode Remote - use your phone as the keyboard + mouse for your PC.
 
 One file. Python standard library only - nothing to install, no pip.
-Windows 10 / 11.
+Windows 10 / 11. The project page on this PC shows a QR your phone can scan.
 
 HOW TO USE
-1. Put this file on your PC (download it from the project page).
-2. Double-click it. A black window opens and prints an address like:
-       http://192.168.1.5:8080
+1. Put this file on your PC and double-click it.
    If Windows Firewall asks, click "Allow access".
-   (If double-clicking does nothing, Python is not installed yet:
-    get it from python.org, tick "Add python.exe to PATH", then try again.)
-3. On your phone, on the SAME Wi-Fi, open that address in the browser.
-4. Drag on the pad to move the mouse, tap to click, type in the box,
-   use the buttons for Enter, Esc, arrows and the rest.
+   (If double-clicking does nothing, install Python 3 from python.org
+    and tick "Add python.exe to PATH".)
+2. On the SAME PC, open the project page and click Connect phone.
+   Allow the browser to reach this app if it asks, then scan the QR
+   with your phone and tap Start.
+3. Drag on the pad to move the mouse, tap to click, type in the box.
 
+Only devices that have the current session can control the PC.
 Stop it with Ctrl+C in the black window, or just close the window.
-Only devices on your own Wi-Fi can reach it. Nothing leaves your network.
+Nothing leaves your network.
 """
 
-import ctypes
 import json
+import secrets
 import socket
 import sys
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+
+# version -> (data codewords, ecc codewords)
+CAP_L = {1: (19, 7), 2: (34, 10), 3: (55, 15), 4: (80, 20), 5: (108, 26)}
+ALIGN = {1: None, 2: 18, 3: 22, 4: 26, 5: 30}
+
+# Galois field 256, primitive 0x11d
+EXP = [0] * 512
+LOG = [0] * 256
+_x = 1
+for _i in range(255):
+    EXP[_i] = _x
+    LOG[_x] = _i
+    _x <<= 1
+    if _x & 0x100:
+        _x ^= 0x11D
+for _i in range(255, 512):
+    EXP[_i] = EXP[_i - 255]
+
+
+def _mul(a, b):
+    if a == 0 or b == 0:
+        return 0
+    return EXP[LOG[a] + LOG[b]]
+
+
+def _rs_encode(data, nsym):
+    gen = [1]
+    for i in range(nsym):
+        nxt = [0] * (len(gen) + 1)
+        for j, c in enumerate(gen):
+            nxt[j] ^= c
+            nxt[j + 1] ^= _mul(c, EXP[i])
+        gen = nxt
+    ecc = [0] * nsym
+    for byte in data:
+        coef = byte ^ ecc[0]
+        ecc = ecc[1:] + [0]
+        if coef:
+            for i in range(nsym):
+                ecc[i] ^= _mul(coef, gen[i + 1])
+    return ecc
+
+
+def _format_bits(mask):
+    # ECC L = 01
+    data = (0b01 << 3) | mask
+    rem = data << 10
+    gen = 0b10100110111
+    for i in range(14, 9, -1):
+        if (rem >> i) & 1:
+            rem ^= gen << (i - 10)
+    return ((data << 10) | (rem & 0x3FF)) ^ 0b101010000010010
+
+
+def _masks(r, c, m):
+    if m == 0:
+        return (r + c) % 2 == 0
+    if m == 1:
+        return r % 2 == 0
+    if m == 2:
+        return c % 3 == 0
+    if m == 3:
+        return (r + c) % 3 == 0
+    if m == 4:
+        return (r // 2 + c // 3) % 2 == 0
+    if m == 5:
+        return (r * c) % 2 + (r * c) % 3 == 0
+    if m == 6:
+        return ((r * c) % 2 + (r * c) % 3) % 2 == 0
+    return ((r + c) % 2 + (r * c) % 3) % 2 == 0
+
+
+def _encode_data(payload: bytes, data_cw: int) -> list[int]:
+    bits = [0, 1, 0, 0]  # byte mode
+    n = len(payload)
+    bits.extend((n >> (7 - i)) & 1 for i in range(8))
+    for b in payload:
+        bits.extend((b >> (7 - i)) & 1 for i in range(8))
+    cap = data_cw * 8
+    term = min(4, cap - len(bits))
+    bits.extend([0] * term)
+    while len(bits) % 8:
+        bits.append(0)
+    pads = [0xEC, 0x11]
+    i = 0
+    while len(bits) // 8 < data_cw:
+        p = pads[i % 2]
+        i += 1
+        bits.extend((p >> (7 - k)) & 1 for k in range(8))
+    bits = bits[:cap]
+    return [int("".join(str(x) for x in bits[i:i + 8]), 2) for i in range(0, cap, 8)]
+
+
+def _finder(mat, reserved, r, c):
+    pat = [
+        [1, 1, 1, 1, 1, 1, 1],
+        [1, 0, 0, 0, 0, 0, 1],
+        [1, 0, 1, 1, 1, 0, 1],
+        [1, 0, 1, 1, 1, 0, 1],
+        [1, 0, 1, 1, 1, 0, 1],
+        [1, 0, 0, 0, 0, 0, 1],
+        [1, 1, 1, 1, 1, 1, 1],
+    ]
+    n = len(mat)
+    for i in range(7):
+        for j in range(7):
+            mat[r + i][c + j] = pat[i][j]
+            reserved[r + i][c + j] = 1
+    # separators
+    for i in range(-1, 8):
+        for j in range(-1, 8):
+            rr, cc = r + i, c + j
+            if 0 <= rr < n and 0 <= cc < n and not (0 <= i < 7 and 0 <= j < 7):
+                mat[rr][cc] = 0
+                reserved[rr][cc] = 1
+
+
+def _place_functions(mat, reserved, ver):
+    n = len(mat)
+    _finder(mat, reserved, 0, 0)
+    _finder(mat, reserved, 0, n - 7)
+    _finder(mat, reserved, n - 7, 0)
+    # timing
+    for i in range(n):
+        if not reserved[6][i]:
+            mat[6][i] = 1 if i % 2 == 0 else 0
+            reserved[6][i] = 1
+        if not reserved[i][6]:
+            mat[i][6] = 1 if i % 2 == 0 else 0
+            reserved[i][6] = 1
+    # alignment
+    a = ALIGN[ver]
+    if a is not None:
+        for i in range(-2, 3):
+            for j in range(-2, 3):
+                mat[a + i][a + j] = 1 if max(abs(i), abs(j)) in (0, 2) else 0
+                reserved[a + i][a + j] = 1
+    # format reserved + dark module
+    for i in range(9):
+        reserved[8][i] = 1
+        reserved[i][8] = 1
+    for i in range(8):
+        reserved[8][n - 1 - i] = 1
+        reserved[n - 1 - i][8] = 1
+    reserved[n - 8][8] = 1
+    mat[n - 8][8] = 1  # dark module
+
+
+def _place_data(mat, reserved, bits):
+    n = len(mat)
+    k = 0
+    upward = True
+    col = n - 1
+    while col > 0:
+        if col == 6:
+            col -= 1
+        rows = range(n - 1, -1, -1) if upward else range(n)
+        for r in rows:
+            for c in (col, col - 1):
+                if not reserved[r][c]:
+                    mat[r][c] = bits[k] if k < len(bits) else 0
+                    k += 1
+        upward = not upward
+        col -= 2
+
+
+def _apply_format(mat, mask):
+    n = len(mat)
+    bits = _format_bits(mask)
+    seq = [(bits >> (14 - i)) & 1 for i in range(15)]
+    # copy 1: around top-left
+    pos1 = [(8, 0), (8, 1), (8, 2), (8, 3), (8, 4), (8, 5), (8, 7), (8, 8),
+            (7, 8), (5, 8), (4, 8), (3, 8), (2, 8), (1, 8), (0, 8)]
+    for (r, c), b in zip(pos1, seq):
+        mat[r][c] = b
+    # copy 2
+    for i in range(7):
+        mat[n - 1 - i][8] = seq[i]
+    for i in range(8):
+        mat[8][n - 8 + i] = seq[7 + i]
+    mat[n - 8][8] = 1
+
+
+def _penalty(mat):
+    n = len(mat)
+    s = 0
+    # N1
+    for r in range(n):
+        run = 1
+        for c in range(1, n):
+            if mat[r][c] == mat[r][c - 1]:
+                run += 1
+            else:
+                if run >= 5:
+                    s += run - 2
+                run = 1
+        if run >= 5:
+            s += run - 2
+    for c in range(n):
+        run = 1
+        for r in range(1, n):
+            if mat[r][c] == mat[r - 1][c]:
+                run += 1
+            else:
+                if run >= 5:
+                    s += run - 2
+                run = 1
+        if run >= 5:
+            s += run - 2
+    # N2
+    for r in range(n - 1):
+        for c in range(n - 1):
+            if mat[r][c] == mat[r][c + 1] == mat[r + 1][c] == mat[r + 1][c + 1]:
+                s += 3
+    # N3
+    pat = (1, 0, 1, 1, 1, 0, 1)
+    for r in range(n):
+        row = mat[r]
+        for c in range(n - 6):
+            if tuple(row[c:c + 7]) == pat:
+                left = c >= 4 and all(x == 0 for x in row[c - 4:c])
+                right = c + 10 <= n and all(x == 0 for x in row[c + 7:c + 11])
+                if left or right:
+                    s += 40
+    for c in range(n):
+        col = [mat[r][c] for r in range(n)]
+        for r in range(n - 6):
+            if tuple(col[r:r + 7]) == pat:
+                up = r >= 4 and all(x == 0 for x in col[r - 4:r])
+                down = r + 10 <= n and all(x == 0 for x in col[r + 7:r + 11])
+                if up or down:
+                    s += 40
+    # N4
+    dark = sum(sum(row) for row in mat)
+    k = abs(dark * 20 - n * n * 10) // (n * n)
+    # more standard: ratio, steps of 5% from 50
+    perc = dark * 100 / (n * n)
+    s += (abs(perc - 50) // 5) * 10
+    return s
+
+
+def qr_matrix(text: str):
+    payload = text.encode("utf-8")
+    ver = None
+    for v, (dc, ec) in CAP_L.items():
+        # 4 mode + 8 count + 8*len + 4 term, rounded up
+        need = (12 + 8 * len(payload) + 7) // 8
+        if need <= dc:
+            ver = v
+            data_cw, ecc_cw = dc, ec
+            break
+    if ver is None:
+        raise ValueError("data too long for version 5 L")
+    data = _encode_data(payload, data_cw)
+    ecc = _rs_encode(data, ecc_cw)
+    bits = []
+    for b in data + ecc:
+        bits.extend((b >> (7 - i)) & 1 for i in range(8))
+    # remainder bits for v2-5: 7
+    if ver >= 2:
+        bits.extend([0] * 7)
+    n = 21 + 4 * (ver - 1)
+    base = [[0] * n for _ in range(n)]
+    reserved = [[0] * n for _ in range(n)]
+    _place_functions(base, reserved, ver)
+    _place_data(base, reserved, bits)
+    best = None
+    best_score = 10 ** 9
+    for mask in range(8):
+        mat = [row[:] for row in base]
+        for r in range(n):
+            for c in range(n):
+                if not reserved[r][c] and _masks(r, c, mask):
+                    mat[r][c] ^= 1
+        _apply_format(mat, mask)
+        sc = _penalty(mat)
+        if sc < best_score:
+            best_score = sc
+            best = mat
+    return best
+
+
+def qr_svg(text: str, module=8, quiet=4) -> str:
+    mat = qr_matrix(text)
+    n = len(mat)
+    dim = (n + 2 * quiet) * module
+    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {dim} {dim}" width="{dim}" height="{dim}" shape-rendering="crispEdges">',
+             f'<rect width="{dim}" height="{dim}" fill="#fff"/>']
+    for r, row in enumerate(mat):
+        for c, v in enumerate(row):
+            if v:
+                x = (c + quiet) * module
+                y = (r + quiet) * module
+                parts.append(f'<rect x="{x}" y="{y}" width="{module}" height="{module}" fill="#000"/>')
+    parts.append("</svg>")
+    return "\n".join(parts)
+
+
+import ctypes
 
 PORT = 8080
 IS_WINDOWS = sys.platform.startswith("win")
+PAGES_ORIGIN = "https://blacknodedev.github.io"
+CONNECT_PAGE = PAGES_ORIGIN + "/blacknode-remote/connect.html"
+ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+COOKIE = "bnr"
+
+_lock = threading.Lock()
+_session = {"code": "", "port": PORT}
+
+
+def new_code():
+    return "".join(secrets.choice(ALPHABET) for _ in range(6))
+
+
+def set_session(port):
+    with _lock:
+        _session["code"] = new_code()
+        _session["port"] = port
+        return dict(_session)
+
+
+def current_session():
+    with _lock:
+        return dict(_session)
+
+
+def join_url(code=None, port=None):
+    info = current_session()
+    code = info["code"] if code is None else code
+    port = info["port"] if port is None else port
+    return "http://%s:%s/?k=%s" % (lan_ip(), port, code)
+
 
 # ---------------------------------------------------------------- Windows input
 
@@ -161,9 +494,31 @@ def handle_event(ev):
         raise ValueError("unknown event " + repr(t))
 
 
-# ------------------------------------------------------------------- web page
+def lan_ip():
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return "127.0.0.1"
 
-PAGE = '''<!DOCTYPE html>
+
+def session_payload():
+    info = current_session()
+    url = join_url(info["code"], info["port"])
+    return {
+        "ok": True,
+        "ip": lan_ip(),
+        "port": info["port"],
+        "code": info["code"],
+        "url": url,
+        "qr_svg": qr_svg(url, module=8, quiet=4),
+    }
+
+
+PAGE = """<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -190,9 +545,20 @@ PAGE = '''<!DOCTYPE html>
   .arrows{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:10px}
   .arrows button{padding:12px 4px;font-size:16px}
   .hint{color:var(--muted);font-size:12px;margin-top:14px;line-height:1.5}
+  #gate{min-height:80vh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px 8px}
+  #gate.hidden,#app.hidden{display:none}
+  .start{flex:none;width:100%;max-width:320px;min-height:72px;border:0;border-radius:18px;background:var(--orange);color:#1a0a00;font-size:28px;font-family:Georgia,serif;cursor:pointer}
+  .start:active{opacity:.9}
+  #gate .hint{max-width:22rem}
 </style>
 </head>
 <body>
+<div id="gate">
+  <h1 style="font-size:28px;margin-bottom:8px">Blacknode Remote</h1>
+  <p class="hint">This phone becomes the mouse and keyboard for the PC.</p>
+  <button type="button" class="start" id="startBtn">Start</button>
+</div>
+<div id="app" class="hidden">
 <header><span class="dot" id="dot"></span><h1>Blacknode Remote</h1><span id="status">Connected</span></header>
 <div id="pad">Drag to move the mouse<br>Tap to left-click<br>Two fingers to scroll</div>
 <div class="row">
@@ -221,8 +587,14 @@ PAGE = '''<!DOCTYPE html>
   <button data-key="ArrowLeft">&#8592;</button><button data-key="ArrowDown">&#8595;</button><button data-key="ArrowRight">&#8594;</button>
 </div>
 <div class="row"><button data-key="Enter" class="accent">Enter</button><button data-key="Meta">Win</button><button data-key="F5">F5</button></div>
-<p class="hint">Same Wi-Fi only. Keep this page open while you use it. If the mouse stops moving, check the black window is still open on the PC.</p>
+<p class="hint">Same Wi-Fi only. Keep this page open while you use it. If the mouse stops moving, check the black window is still open on the PC. If it says no connection, scan a new QR.</p>
+</div>
 <script>
+document.getElementById('startBtn').addEventListener('click', function(){
+  document.getElementById('gate').classList.add('hidden');
+  document.getElementById('app').classList.remove('hidden');
+});
+
 var pad = document.getElementById('pad');
 var dot = document.getElementById('dot');
 var statusEl = document.getElementById('status');
@@ -320,40 +692,141 @@ setInterval(function(){
     if(!r.ok) throw 0;
     dot.classList.remove('off'); statusEl.textContent = 'Connected';
   }).catch(function(){
-    dot.classList.add('off'); statusEl.textContent = 'No connection';
+    dot.classList.add('off'); statusEl.textContent = 'No connection — scan a new QR';
   });
 }, 3000);
 </script>
 </body>
 </html>
-'''
+"""
+
+FORBIDDEN = """<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blacknode Remote</title>
+<style>body{margin:0;background:#000;color:#f4f1ea;font:16px/1.55 system-ui,sans-serif;padding:40px 22px;max-width:28rem}
+h1{font-family:Georgia,serif;font-weight:400;font-size:2rem}p{color:#9c978c}</style>
+</head><body>
+<h1>Session needed</h1>
+<p>This link is missing a valid session. On the PC, open the project page, click Connect phone, and scan the new QR.</p>
+</body></html>
+"""
+
+
+def _cookie_k(header):
+    if not header:
+        return None
+    for part in header.split(";"):
+        part = part.strip()
+        if part.startswith(COOKIE + "="):
+            return part.split("=", 1)[1].strip()
+    return None
+
+
+def _codes_match(given, expected):
+    if not given or not expected or len(given) != len(expected):
+        return False
+    return secrets.compare_digest(given, expected)
+
 
 # ---------------------------------------------------------------------- server
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
-        pass  # keep the window quiet
+        pass
 
-    def _send(self, code, body, ctype):
+    def _local(self):
+        host = self.client_address[0]
+        return host in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+    def _cors(self):
+        origin = self.headers.get("Origin", "")
+        allowed = (
+            origin == PAGES_ORIGIN
+            or origin.startswith("http://127.0.0.1")
+            or origin.startswith("http://localhost")
+        )
+        if allowed and origin:
+            self.send_header("Access-Control-Allow-Origin", origin)
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Private-Network", "true")
+        self.send_header("Vary", "Origin")
+
+    def _send(self, code, body, ctype, cookie=None):
         data = body.encode("utf-8") if isinstance(body, str) else body
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
+        if urlparse(self.path).path == "/session":
+            self._cors()
         self.end_headers()
         self.wfile.write(data)
 
+    def _token(self):
+        q = parse_qs(urlparse(self.path).query)
+        k = (q.get("k") or [None])[0]
+        if not k:
+            k = _cookie_k(self.headers.get("Cookie", ""))
+        return k
+
+    def _authorized(self):
+        return _codes_match(self._token(), current_session()["code"])
+
+    def _cookie_header(self):
+        return "%s=%s; Path=/; SameSite=Lax" % (COOKIE, current_session()["code"])
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self._cors()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_GET(self):
-        if self.path in ("/", "/index.html"):
-            self._send(200, PAGE, "text/html; charset=utf-8")
-        elif self.path == "/ping":
+        path = urlparse(self.path).path
+        if path == "/session":
+            if not self._local():
+                self._send(403, json.dumps({"ok": False, "error": "local only"}),
+                           "application/json")
+                return
+            self._send(200, json.dumps(session_payload()), "application/json")
+            return
+        if path in ("/", "/index.html"):
+            if not self._authorized():
+                self._send(403, FORBIDDEN, "text/html; charset=utf-8")
+                return
+            self._send(200, PAGE, "text/html; charset=utf-8",
+                       cookie=self._cookie_header())
+            return
+        if path == "/ping":
+            if not self._authorized():
+                self._send(403, json.dumps({"ok": False}), "application/json")
+                return
             self._send(200, json.dumps({"ok": True, "windows": IS_WINDOWS}),
                        "application/json")
-        else:
-            self._send(404, "not found", "text/plain")
+            return
+        self._send(404, "not found", "text/plain")
 
     def do_POST(self):
-        if self.path != "/event":
+        path = urlparse(self.path).path
+        if path == "/session":
+            if not self._local():
+                self._send(403, json.dumps({"ok": False, "error": "local only"}),
+                           "application/json")
+                return
+            set_session(current_session()["port"])
+            self._send(200, json.dumps(session_payload()), "application/json")
+            print("New session", current_session()["code"], flush=True)
+            return
+        if path != "/event":
             self._send(404, "not found", "text/plain")
+            return
+        if not self._authorized():
+            self._send(403, json.dumps({"ok": False, "error": "forbidden"}),
+                       "application/json")
             return
         try:
             n = int(self.headers.get("Content-Length") or 0)
@@ -365,23 +838,17 @@ class Handler(BaseHTTPRequestHandler):
                        "application/json")
 
 
-def lan_ip():
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.connect(("8.8.8.8", 80))
-        ip = s.getsockname()[0]
-        s.close()
-        return ip
-    except Exception:
-        return "127.0.0.1"
-
-
 def main():
     port = int(sys.argv[1]) if len(sys.argv) > 1 else PORT
+    set_session(port)
     server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+    info = session_payload()
     print("Blacknode Remote is running.")
-    print("On your phone (same Wi-Fi) open:")
-    print("    http://" + lan_ip() + ":" + str(port))
+    print("On this PC, open the project page and click Connect phone:")
+    print("    " + CONNECT_PAGE)
+    print("Or on your phone, open:")
+    print("    " + info["url"])
+    print("Session code:", info["code"])
     print("Press Ctrl+C to stop.")
     try:
         server.serve_forever()
