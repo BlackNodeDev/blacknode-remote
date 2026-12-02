@@ -1,0 +1,24 @@
+{
+  "status": "ready for review",
+  "progress": 100,
+  "eta": "2026-12-03T01:15:00+10:00",
+  "updated": "2026-12-03T00:43:50+10:00",
+  "log": [
+    {
+      "t": "2026-12-03T00:40:01+10:00",
+      "msg": "Repo created"
+    },
+    {
+      "t": "2026-12-03T00:42:31+10:00",
+      "msg": "Code reviewed"
+    },
+    {
+      "t": "2026-12-03T00:42:50+10:00",
+      "msg": "Download page designed"
+    },
+    {
+      "t": "2026-12-03T00:43:50+10:00",
+      "msg": "Ready for review"
+    }
+  ]
+}
